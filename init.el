@@ -88,6 +88,10 @@ This function should only modify configuration layer settings."
                                       chordpro-mode
                                       org-roam
                                       org-roam-ui
+                                      (md-roam :location (recipe
+                                                           :fetcher github
+                                                           :repo "nobiot/md-roam"
+                                                           :files ("md-roam.el")))
                                       )
 
    ;; A list of packages that cannot be updated.
@@ -711,17 +715,57 @@ before packages are loaded."
   ;; Increase to 1 MB from default 4 KB, which is too low for TUI apps like lazygit
   (setq read-process-output-max (* 1024 1024)) ;; 1 MB
 
-  ;; Org-roam
+  ;; Org-roaM
   (use-package org-roam
     :ensure t
     :custom
     (org-roam-directory (file-truename "~/workspace/journal"))
     (org-roam-dailies-directory "diary/")
+    (org-roam-file-extensions '("org" "md"))
+    ;; Keep AI/agent tooling files out of the roam database
+    (org-roam-file-exclude-regexp
+     '("^\\.github/" "^\\.opencode/" "/node_modules/" "^\\.git/"))
     (org-roam-dailies-capture-templates
      '(("d" "default" entry "* %?"
-        :target (file+head "%<%Y/%m-%d-%a>.org"
+        :target (file+head "%<%Y/%m.%b/%m-%d-%a>.org"
                            "#+title: %<%m-%d-%a>\n"))))
     :config
+    ;; md-roam must be active before org-roam-db-autosync-mode is turned on
+    (use-package md-roam
+      :custom
+      (md-roam-file-extension "md")
+      :config
+      (md-roam-mode 1))
+
+    ;; md-roam does not implement an ID-creation path, so `org-id-get-create'
+    ;; fails in markdown buffers. This adds the equivalent for .md files.
+    (defun md-roam-insert-id-title ()
+      "Insert `title' and `id' YAML front matter in the current markdown buffer.
+Both are set to the file name without its extension.  Creates the
+front matter block if absent, otherwise only adds the missing keys.
+Return the id, like `org-id-get-create' does."
+      (interactive)
+      (unless (buffer-file-name (buffer-base-buffer))
+        (user-error "Buffer is not visiting a file"))
+      (unless (md-roam--markdown-file-p (buffer-file-name (buffer-base-buffer)))
+        (user-error "Not a md-roam markdown file"))
+      (let ((name (file-name-base (buffer-file-name (buffer-base-buffer))))
+            (had-id (md-roam-get-id))
+            (had-title (md-roam-get-title)))
+        (if (and had-id had-title)
+            (progn (message "Front matter already has title and id") had-id)
+          (save-excursion
+            (goto-char (point-min))
+            (if (md-roam-get-yaml-front-matter-endpoint)
+                (progn
+                  (re-search-forward md-roam-regex-yaml-font-matter-beginning 4 t 1)
+                  (forward-line 1)
+                  (unless had-title (insert "title: " name "\n"))
+                  (unless had-id (insert "id: " name "\n")))
+              (insert "---\ntitle: " name "\nid: " name "\n---\n\n")))
+          (when (buffer-modified-p) (save-buffer))
+          (message "Added front matter: %s" name))))
+
     (org-roam-db-autosync-mode))
 
   ;; Make the vertical divider thin (terminal-friendly)
@@ -766,64 +810,66 @@ This function is called at the very end of Spacemacs initialization."
        "1bc640af8b000ae0275dbffefa2eb22ec91f6de53aca87221c125dc710057511"
        "01f347a923dd21661412d4c5a7c7655bf17fb311b57ddbdbd6fce87bd7e58de6" default))
    '(package-selected-packages
-     '(ace-link afternoon-theme aggressive-indent alect-themes all-the-icons-ivy-rich
-                ample-theme ample-zen-theme amx anti-zenburn-theme
-                apropospriate-theme auto-compile auto-highlight-symbol
-                auto-yasnippet badwolf-theme birds-of-paradise-plus-theme
-                bubbleberry-theme busybee-theme catppuccin-theme
-                centered-cursor-mode cherry-blossom-theme chocolate-theme
-                chordpro-mode clean-aindent-mode clues-theme code-review
-                color-identifiers-mode color-theme-sanityinc-solarized
+     '(ace-link add-node-modules-path afternoon-theme aggressive-indent alect-themes
+                all-the-icons-ivy-rich ample-theme ample-zen-theme amx
+                anti-zenburn-theme apropospriate-theme auto-compile
+                auto-highlight-symbol auto-yasnippet badwolf-theme
+                birds-of-paradise-plus-theme bubbleberry-theme busybee-theme
+                catppuccin-theme centered-cursor-mode cherry-blossom-theme
+                chocolate-theme chordpro-mode clean-aindent-mode clues-theme
+                code-review color-identifiers-mode color-theme-sanityinc-solarized
                 color-theme-sanityinc-tomorrow column-enforce-mode company-web
-                counsel-css counsel-projectile counsel-spotify cyberpunk-theme
-                dakrone-theme darkmine-theme darkokai-theme darktooth-theme
-                define-word devdocs diminish dired-quick-sort disable-mouse
-                django-theme doom-themes dotenv-mode dracula-theme drag-stuff
-                dumb-jump eat edit-indirect ef-themes elisp-def elisp-demos
-                elisp-slime-nav emmet-mode emr esh-help eshell-prompt-extras
-                eshell-z espresso-theme eval-sexp-fu evil-anzu evil-args
-                evil-cleverparens evil-collection evil-easymotion evil-escape
-                evil-evilified-state evil-exchange evil-goggles evil-iedit-state
-                evil-indent-plus evil-lion evil-lisp-state evil-matchit evil-mc
-                evil-nerd-commenter evil-numbers evil-org evil-surround
-                evil-textobj-line evil-tutor evil-unimpaired evil-visual-mark-mode
-                evil-visualstar exotica-theme expand-region eyebrowse eziam-themes
-                fancy-battery farmhouse-themes flatland-theme flatui-theme flx
-                flycheck-elsa flycheck-package flycheck-pos-tip gandalf-theme
-                gh-md git-link git-messenger git-modes git-timemachine
+                counsel-css counsel-projectile counsel-spotify csv-mode
+                cyberpunk-theme dakrone-theme darkmine-theme darkokai-theme
+                darktooth-theme define-word devdocs diminish dired-quick-sort
+                disable-mouse django-theme doom-themes dotenv-mode dracula-theme
+                drag-stuff dumb-jump eat edit-indirect ef-themes elisp-def
+                elisp-demos elisp-slime-nav emmet-mode emr esh-help
+                eshell-prompt-extras eshell-z espresso-theme eval-sexp-fu
+                evil-anzu evil-args evil-cleverparens evil-collection
+                evil-easymotion evil-escape evil-evilified-state evil-exchange
+                evil-goggles evil-iedit-state evil-indent-plus evil-lion
+                evil-lisp-state evil-matchit evil-mc evil-nerd-commenter
+                evil-numbers evil-org evil-surround evil-textobj-line evil-tutor
+                evil-unimpaired evil-visual-mark-mode evil-visualstar
+                exotica-theme expand-region eyebrowse eziam-themes fancy-battery
+                farmhouse-themes flatland-theme flatui-theme flx flycheck-elsa
+                flycheck-package flycheck-pos-tip gandalf-theme ggtags gh-md
+                git-link git-messenger git-modes git-timemachine
                 gitignore-templates gnuplot golden-ratio google-translate
-                gotham-theme grandshell-theme groovy-imports groovy-mode
+                gotham-theme grandshell-theme grizzl groovy-imports groovy-mode
                 gruber-darker-theme gruvbox-theme hc-zenburn-theme helm-make
                 hemisu-theme heroku-theme hide-comnt highlight-indentation
                 highlight-numbers highlight-parentheses hl-todo holy-mode
-                hungry-delete hybrid-mode impatient-mode indent-guide info+
-                inkpot-theme inspector ir-black-theme ivy-avy ivy-hydra
-                ivy-purpose ivy-xref ivy-yasnippet jazz-theme jbeans-theme
-                kaolin-themes light-soap-theme link-hint lorem-ipsum lsp-ivy
-                lsp-java lsp-origami lsp-ui lush-theme macrostep madhat2r-theme
-                markdown-toc material-theme maven-test-mode minimal-theme
-                moe-theme molokai-theme monochrome-theme monokai-theme multi-line
-                multi-term multi-vterm mustang-theme mvn nameless naquadah-theme
+                hungry-delete hybrid-mode impatient-mode import-js indent-guide
+                info+ inkpot-theme inspector ir-black-theme ivy-avy ivy-hydra
+                ivy-purpose ivy-xref ivy-yasnippet jazz-theme jbeans-theme js-doc
+                js2-mode js2-refactor kaolin-themes light-soap-theme link-hint
+                livid-mode lorem-ipsum lsp-ivy lsp-java lsp-origami lsp-ui
+                lush-theme macrostep madhat2r-theme markdown-toc material-theme
+                maven-test-mode md-roam minimal-theme moe-theme molokai-theme
+                monochrome-theme monokai-theme multi-line multi-term multi-vterm
+                multiple-cursors mustang-theme mvn nameless naquadah-theme
                 nerd-icons-completion nerd-icons-dired nerd-icons-ibuffer
-                nerd-icons-ivy-rich noctilux-theme nyan-mode obsidian-theme
-                occidental-theme oldlace-theme omtose-phellack-themes
-                open-junk-file org-cliplink org-contrib org-download org-mime
-                org-pomodoro org-present org-projectile org-rich-yank
-                org-superstar organic-green-theme orgit-forge overseer
-                page-break-lines paradox password-generator pcre2el
+                nerd-icons-ivy-rich noctilux-theme nodejs-repl npm-mode nyan-mode
+                obsidian-theme occidental-theme oldlace-theme
+                omtose-phellack-themes open-junk-file org-cliplink org-contrib
+                org-download org-mime org-pomodoro org-present org-projectile
+                org-rich-yank org-superstar organic-green-theme orgit-forge
+                overseer page-break-lines paradox password-generator pcre2el
                 pdf-view-restore phoenix-dark-mono-theme phoenix-dark-pink-theme
                 planet-theme popwin prettier-js professional-theme pug-mode
                 purple-haze-theme quickrun railscasts-theme rainbow-delimiters
                 rainbow-identifiers rainbow-mode rebecca-theme restart-emacs
-                reverse-theme sass-mode scss-mode seti-theme shell-pop slim-mode
-                smeargle smyx-theme soft-charcoal-theme soft-morning-theme
-                soft-stone-theme solarized-theme soothe-theme space-doc
-                spacegray-theme spaceline spacemacs-purpose-popwin
+                reverse-theme sass-mode scss-mode seti-theme shell-pop skewer-mode
+                slim-mode smeargle smyx-theme soft-charcoal-theme
+                soft-morning-theme soft-stone-theme solarized-theme soothe-theme
+                space-doc spacegray-theme spaceline spacemacs-purpose-popwin
                 spacemacs-whitespace-cleanup spotify string-edit-at-point
                 string-inflection subatomic-theme subatomic256-theme
                 sublime-themes sunny-day-theme symbol-overlay symon tagedit
                 tango-2-theme tango-plus-theme tangotango-theme tao-theme
-                term-cursor terminal-here toc-org toxi-theme treemacs-evil
+                term-cursor terminal-here tern toc-org toxi-theme treemacs-evil
                 treemacs-icons-dired treemacs-magit treemacs-nerd-icons
                 treemacs-persp treemacs-projectile twilight-anti-bright-theme
                 twilight-bright-theme twilight-theme ujelly-theme underwater-theme
@@ -836,5 +882,5 @@ This function is called at the very end of Spacemacs initialization."
    ;; If you edit it by hand, you could mess it up, so be careful.
    ;; Your init file should contain only one such instance.
    ;; If there is more than one, they won't work right.
-   )
+   '(default ((t (:background nil)))))
   )
