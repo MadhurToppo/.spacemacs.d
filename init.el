@@ -92,6 +92,7 @@ This function should only modify configuration layer settings."
                                       nerd-icons-ivy-rich
                                       chordpro-mode
                                       org-ql
+                                      org-roam-timestamps
                                       (md-roam :location (recipe
                                                            :fetcher github
                                                            :repo "nobiot/md-roam"
@@ -774,6 +775,73 @@ Return the id, like `org-id-get-create' does."
               (insert "---\ntitle: " name "\nid: " name "\n---\n\n")))
           (when (buffer-modified-p) (save-buffer))
           (message "Added front matter: %s" name))))
+
+    ;; Show each note's folder and tags in `org-roam-node-find'/insert
+    (cl-defmethod org-roam-node-folder ((node org-roam-node))
+      (let ((dir (file-name-directory
+                  (file-relative-name (org-roam-node-file node) org-roam-directory))))
+        (if dir (directory-file-name dir) "")))
+    (setq org-roam-node-display-template
+          (concat "${title:*} "
+                  (propertize "${folder:28}" 'face 'shadow) " "
+                  (propertize "${tags:20}" 'face 'org-tag)))
+
+    ;; Backlinks buffer also lists notes that mention the title without a link
+    (setq org-roam-mode-sections
+          (list #'org-roam-backlinks-section
+                #'org-roam-reflinks-section
+                #'org-roam-unlinked-references-section))
+
+    ;; Capture templates: markdown notes get filename-based kebab-case ids
+    (cl-defmethod org-roam-node-kebab ((node org-roam-node))
+      (replace-regexp-in-string "_" "-" (org-roam-node-slug node)))
+    (defun my/roam-md-template (key name dir)
+      `(,key ,name plain "%?"
+             :target (file+head ,(concat dir "/${kebab}.md")
+                                "---\ntitle: ${kebab}\nid: ${kebab}\n---\n\n# ${title}\n\n")
+             :unnarrowed t))
+    ;; org-roam positions plain captures by org entry boundaries; in markdown the
+    ;; `id:' line above the closing `---' parses as a setext heading, so the body
+    ;; would land inside the front matter.  Insert at end of file instead.
+    (defun my/md-roam-capture-at-end (orig &optional pos)
+      (if (md-roam--markdown-file-p (buffer-file-name (buffer-base-buffer)))
+          (goto-char (point-max))
+        (funcall orig pos)))
+    (advice-add 'org-roam-capture--adjust-point-for-capture-type :around
+                #'my/md-roam-capture-at-end)
+    (setq org-roam-capture-templates
+          `(("d" "default" plain "%?"
+             :target (file+head "%<%Y%m%d%H%M%S>-${slug}.org" "#+title: ${title}\n")
+             :unnarrowed t)
+            ("t" "TR note")
+            ,@(mapcar (lambda (c) (apply #'my/roam-md-template c))
+                      '(("th" "harbor" "notes/tr/harbor")
+                        ("ti" "infra" "notes/tr/infra")
+                        ("tr" "iris" "notes/tr/iris")
+                        ("tb" "hbs" "notes/tr/hbs")
+                        ("tw" "workday" "notes/tr/workday")
+                        ("tt" "tokens" "notes/tr/tokens")))
+            ("s" "Software development note")
+            ,@(mapcar (lambda (c) (apply #'my/roam-md-template c))
+                      '(("sb" "books" "notes/software-development/books")
+                        ("sd" "dsa" "notes/software-development/dsa")
+                        ("si" "interviews" "notes/software-development/interviews")
+                        ("ss" "system-design" "notes/software-development/system-design")
+                        ("st" "technologies" "notes/software-development/technologies")))
+            ,(my/roam-md-template "g" "German note" "notes/german")))
+
+    ;; ctime/mtime properties on org nodes.  Only org buffers with a node at
+    ;; point: unguarded it writes org drawers into markdown files and errors
+    ;; on save in diary files that have no ID.
+    (use-package org-roam-timestamps
+      :config
+      (setq org-roam-timestamps-remember-timestamps nil
+            org-roam-timestamps-timestamp-parent-file nil)
+      (defun my/org-roam-timestamps-applicable-p (&rest _)
+        (and (derived-mode-p 'org-mode) (org-roam-node-at-point)))
+      (advice-add 'org-roam-timestamps--on-save :before-while
+                  #'my/org-roam-timestamps-applicable-p)
+      (org-roam-timestamps-mode 1))
 
     (org-roam-db-autosync-mode))
 
