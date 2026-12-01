@@ -52,7 +52,11 @@ This function should only modify configuration layer settings."
           ivy-enable-icons t)
      lsp
      (markdown :variables markdown-live-preview-engine 'vmd)
-     org
+     (org :variables
+          org-enable-appear-support t
+          org-enable-transclusion-support t
+          org-enable-roam-support t
+          org-enable-roam-ui t)
      pdf
      (shell :variables
             close-window-with-terminal t
@@ -86,8 +90,6 @@ This function should only modify configuration layer settings."
                                       treemacs-nerd-icons
                                       nerd-icons-ivy-rich
                                       chordpro-mode
-                                      org-roam
-                                      org-roam-ui
                                       (md-roam :location (recipe
                                                            :fetcher github
                                                            :repo "nobiot/md-roam"
