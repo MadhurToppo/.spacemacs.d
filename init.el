@@ -735,6 +735,11 @@ before packages are loaded."
       :custom
       (md-roam-file-extension "md")
       :config
+      ;; Pandoc citation keys must start with a letter, digit or `_'. The
+      ;; default regex also accepts `@-' (e.g. `curl --data-binary @-' in
+      ;; code blocks), which org-roam-ui then shows as an empty "-" node.
+      (setq md-roam-regex-in-text-citation-2
+            "\\(?:[^[:alnum:]]\\|^\\)\\(-?@\\)\\([a-zA-Z0-9_][-a-zA-Z0-9_+:]*\\)")
       (md-roam-mode 1))
 
     ;; md-roam does not implement an ID-creation path, so `org-id-get-create'
