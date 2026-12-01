@@ -90,6 +90,7 @@ This function should only modify configuration layer settings."
                                       treemacs-nerd-icons
                                       nerd-icons-ivy-rich
                                       chordpro-mode
+                                      org-ql
                                       (md-roam :location (recipe
                                                            :fetcher github
                                                            :repo "nobiot/md-roam"
@@ -774,6 +775,54 @@ Return the id, like `org-id-get-create' does."
           (message "Added front matter: %s" name))))
 
     (org-roam-db-autosync-mode))
+
+  ;; Journal search and saved org-ql queries
+  (defun my/journal-org-files ()
+    "Org files in the journal, excluding git and local-only folders."
+    (seq-remove (lambda (f) (string-match-p "/\\(\\.git\\|references\\|\\.obsidian\\)/" f))
+                (directory-files-recursively org-roam-directory "\\.org\\'")))
+
+  (defun my/journal-search ()
+    "Full-text search across all journal notes (org and md)."
+    (interactive)
+    (counsel-rg nil org-roam-directory))
+
+  (with-eval-after-load 'org-ql-view
+    (setq org-ql-views
+          '(("Journal: open tasks"
+             :buffers-files my/journal-org-files
+             :query (todo "TODO" "DOING")
+             :sort (priority date))
+            ("Journal: scheduled up to next 7 days"
+             :buffers-files my/journal-org-files
+             :query (and (not (done)) (scheduled :to 7))
+             :sort (date priority))
+            ("Journal: closed in last 7 days"
+             :buffers-files my/journal-org-files
+             :query (closed :from -7)
+             :sort (date)))))
+
+  (spacemacs/set-leader-keys
+    "aors" 'my/journal-search
+    "aorq" 'org-ql-view
+    "aorQ" 'org-ql-search)
+
+  ;; Workaround for https://github.com/alphapapa/org-ql/issues/498: the query
+  ;; string parser calls `eval' without LEXICAL, which Emacs 31's peg rejects
+  ;; ("Assertion failed: lexical-binding").  Force lexical eval while parsing.
+  (defun my/org-ql--eval-lexically (eval form &optional lexical)
+    (funcall eval form (or lexical t)))
+  (defun my/org-ql--parse-lexically (parse &rest args)
+    (advice-add 'eval :around #'my/org-ql--eval-lexically)
+    (unwind-protect (apply parse args)
+      (advice-remove 'eval #'my/org-ql--eval-lexically)))
+  ;; org-ql redefines the parser with `fset' when predicates change, dropping
+  ;; any advice, so re-apply it each time.
+  (defun my/org-ql--fix-parser (&rest _)
+    (advice-add 'org-ql--query-string-to-sexp :around #'my/org-ql--parse-lexically))
+  (with-eval-after-load 'org-ql
+    (my/org-ql--fix-parser)
+    (advice-add 'org-ql--def-query-string-to-sexp-fn :after #'my/org-ql--fix-parser))
 
   ;; Make the vertical divider thin (terminal-friendly)
   (set-face-foreground 'vertical-border "grey")
