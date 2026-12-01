@@ -40,6 +40,7 @@ This function should only modify configuration layer settings."
      ;; `M-m f e R' (Emacs style) to install them.
      ;; ----------------------------------------------------------------
      syntax-checking
+     (spell-checking :variables spell-checking-enable-by-default nil)
      auto-completion
      (colors :variables
              colors-colorize-identifiers 'all
@@ -823,6 +824,17 @@ Return the id, like `org-id-get-create' does."
   (with-eval-after-load 'org-ql
     (my/org-ql--fix-parser)
     (advice-add 'org-ql--def-query-string-to-sexp-fn :after #'my/org-ql--fix-parser))
+
+  ;; Spell checking for notes; enchant-2 wraps the system hunspell dictionaries
+  (setq ispell-program-name "enchant-2"
+        ispell-dictionary "en_US")
+  (defun my/notes-flyspell ()
+    "Spell check org/markdown notes, except German study notes."
+    (unless (and buffer-file-name
+                 (string-match-p "/notes/german/" buffer-file-name))
+      (flyspell-mode 1)))
+  (add-hook 'org-mode-hook #'my/notes-flyspell)
+  (add-hook 'markdown-mode-hook #'my/notes-flyspell)
 
   ;; Make the vertical divider thin (terminal-friendly)
   (set-face-foreground 'vertical-border "grey")
