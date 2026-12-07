@@ -679,8 +679,51 @@ before packages are loaded."
                                     (setq org-agenda-files
                                           (find-lisp-find-files "~/workspace/journal" "\.org$"))))
 
-  ;; Treemacs resize icons
-  (treemacs-resize-icons 12)
+  ;; Treemacs look: nerd-icons, blue folders, thin indent guides
+  (with-eval-after-load 'treemacs
+    (setq treemacs-width 32
+          treemacs-collapse-dirs 3
+          treemacs-show-cursor nil
+          treemacs-user-mode-line-format 'none
+          treemacs-indentation 1
+          treemacs-indentation-string (propertize " │ " 'face 'font-lock-comment-face))
+    (treemacs-git-commit-diff-mode t)
+    (treemacs-fringe-indicator-mode 'only-when-focused)
+    ;; Named folder glyphs (music, download, ...) from `nerd-icons-dir-icon-alist'.
+    ;; Treemacs looks up "<name>-open"/"<name>-closed" icons, so
+    ;; register them lazily for each directory about to be rendered.
+    (defun my/treemacs-register-dir-icons (files)
+      (when (equal (treemacs-theme->name treemacs--current-theme) "nerd-icons")
+        (let ((gui (treemacs-theme->gui-icons treemacs--current-theme))
+              (tui (treemacs-theme->tui-icons treemacs--current-theme))
+              (face 'treemacs-nerd-icons-file-face)
+              (sep treemacs-nerd-icons-tab)
+              (size treemacs-nerd-icons-icon-size))
+          (dolist (file files)
+            (let* ((name (file-name-nondirectory (directory-file-name file)))
+                   (key (downcase (string-remove-prefix "." name))))
+              (when (and (not (string-empty-p key))
+                         (not (ht-contains? gui (concat key "-closed")))
+                         (file-directory-p file))
+                (when-let* ((spec (nerd-icons-match-to-alist
+                                   name nerd-icons-dir-icon-alist)))
+                  (let ((glyph (funcall (car spec) (cadr spec) :face face :height size)))
+                    (dolist (state '(("open" . "nf-oct-chevron_down")
+                                     ("closed" . "nf-oct-chevron_right")))
+                      (let ((icon (concat
+                                   (nerd-icons-octicon (cdr state) :face face
+                                                       :height (* 0.75 size) :v-adjust 0.1)
+                                   sep glyph sep))
+                            (k (format "%s-%s" key (car state))))
+                        (ht-set! gui k icon)
+                        (ht-set! tui k icon))))))))))
+      files)
+    (advice-add 'treemacs--filter-files-to-be-shown
+                :filter-return #'my/treemacs-register-dir-icons)
+    (custom-theme-set-faces
+     'user
+     '(treemacs-directory-face ((t :foreground unspecified :inherit nerd-icons-blue)))
+     '(treemacs-nerd-icons-file-face ((t :foreground unspecified :inherit nerd-icons-blue)))))
 
   ;; Add org-mode priorities
   (setq org-highest-priority ?A
@@ -845,6 +888,12 @@ Return the id, like `org-id-get-create' does."
 
     (org-roam-db-autosync-mode))
 
+  ;; Open org-roam-ui as a standalone Chrome app window instead of a tab
+  (setq org-roam-ui-browser-function
+        (lambda (url)
+          (start-process "org-roam-ui-browser" nil "google-chrome"
+                         (concat "--app=" url))))
+
   ;; Journal search and saved org-ql queries
   (defun my/journal-org-files ()
     "Org files in the journal, excluding git and local-only folders."
@@ -904,11 +953,18 @@ Return the id, like `org-id-get-create' does."
   (add-hook 'org-mode-hook #'my/notes-flyspell)
   (add-hook 'markdown-mode-hook #'my/notes-flyspell)
 
-  ;; Make the vertical divider thin (terminal-friendly)
-  (set-face-foreground 'vertical-border "grey")
+  ;; Thin, subtle vertical divider: same gray as treemacs indent guides,
+  ;; no background block; 1px window divider in GUI frames
   (set-display-table-slot standard-display-table
                           'vertical-border
                           (make-glyph-code ?│))
+  (custom-theme-set-faces
+   'user
+   '(vertical-border ((t :foreground unspecified :background unspecified
+                         :inherit font-lock-comment-face))))
+  (setq window-divider-default-places 'right-only
+        window-divider-default-right-width 1)
+  (window-divider-mode 1)
 
   ;; Enable Org Habit module
   (add-to-list 'org-modules 'org-habit)
