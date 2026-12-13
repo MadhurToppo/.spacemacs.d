@@ -623,9 +623,9 @@ before packages are loaded."
   (require 'nerd-icons-completion)
   (nerd-icons-completion-mode)
 
-  ;; Treemacs Nerd Icons
-  (require 'treemacs-nerd-icons)
-  (treemacs-load-theme "nerd-icons")
+  ;; Treemacs icons: doom-themes' colorful nerd-icons theme
+  (setq doom-themes-treemacs-theme "doom-colors")
+  (doom-themes-treemacs-config)
 
   (setq lsp-headerline-breadcrumb-icons-enable nil)
 
@@ -679,7 +679,7 @@ before packages are loaded."
                                     (setq org-agenda-files
                                           (find-lisp-find-files "~/workspace/journal" "\.org$"))))
 
-  ;; Treemacs look: nerd-icons, blue folders, thin indent guides
+  ;; Treemacs look: doom-colors icons, thin indent guides
   (with-eval-after-load 'treemacs
     (setq treemacs-width 32
           treemacs-collapse-dirs 3
@@ -689,16 +689,25 @@ before packages are loaded."
           treemacs-indentation-string (propertize " │ " 'face 'font-lock-comment-face))
     (treemacs-git-commit-diff-mode t)
     (treemacs-fringe-indicator-mode 'only-when-focused)
+    ;; doom-themes only defines GUI icons (TUI ones are blank); nerd-icons
+    ;; are font glyphs, so reuse them in terminal frames too.
+    (defun my/treemacs-doom-tui-icons (&rest _)
+      (when (string-prefix-p "doom-" (treemacs-theme->name treemacs--current-theme))
+        (let ((tui (treemacs-theme->tui-icons treemacs--current-theme)))
+          (ht-each (lambda (k v) (ht-set! tui k v))
+                   (treemacs-theme->gui-icons treemacs--current-theme)))))
+    (advice-add 'treemacs-load-theme :after #'my/treemacs-doom-tui-icons)
+    (my/treemacs-doom-tui-icons)
     ;; Named folder glyphs (music, download, ...) from `nerd-icons-dir-icon-alist'.
     ;; Treemacs looks up "<name>-open"/"<name>-closed" icons, so
     ;; register them lazily for each directory about to be rendered.
     (defun my/treemacs-register-dir-icons (files)
-      (when (equal (treemacs-theme->name treemacs--current-theme) "nerd-icons")
+      (when (string-prefix-p "doom-" (treemacs-theme->name treemacs--current-theme))
         (let ((gui (treemacs-theme->gui-icons treemacs--current-theme))
               (tui (treemacs-theme->tui-icons treemacs--current-theme))
-              (face 'treemacs-nerd-icons-file-face)
-              (sep treemacs-nerd-icons-tab)
-              (size treemacs-nerd-icons-icon-size))
+              (face 'doom-themes-treemacs-file-face)
+              (sep "\t")
+              (size 1.0))
           (dolist (file files)
             (let* ((name (file-name-nondirectory (directory-file-name file)))
                    (key (downcase (string-remove-prefix "." name))))
@@ -707,7 +716,8 @@ before packages are loaded."
                          (file-directory-p file))
                 (when-let* ((spec (nerd-icons-match-to-alist
                                    name nerd-icons-dir-icon-alist)))
-                  (let ((glyph (funcall (car spec) (cadr spec) :face face :height size)))
+                  (let ((glyph (funcall (car spec) (cadr spec) :face face
+                                        :height size :v-adjust 0)))
                     (dolist (state '(("open" . "nf-oct-chevron_down")
                                      ("closed" . "nf-oct-chevron_right")))
                       (let ((icon (concat
@@ -719,11 +729,7 @@ before packages are loaded."
                         (ht-set! tui k icon))))))))))
       files)
     (advice-add 'treemacs--filter-files-to-be-shown
-                :filter-return #'my/treemacs-register-dir-icons)
-    (custom-theme-set-faces
-     'user
-     '(treemacs-directory-face ((t :foreground unspecified :inherit nerd-icons-blue)))
-     '(treemacs-nerd-icons-file-face ((t :foreground unspecified :inherit nerd-icons-blue)))))
+                :filter-return #'my/treemacs-register-dir-icons))
 
   ;; Add org-mode priorities
   (setq org-highest-priority ?A
