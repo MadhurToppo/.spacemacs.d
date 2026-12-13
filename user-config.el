@@ -101,7 +101,11 @@
     "Refresh all projects in the current treemacs buffer."
     (interactive)
     (treemacs-without-recenter
-     (treemacs--do-refresh (current-buffer) 'all)))
+     (treemacs--do-refresh (current-buffer) 'all))
+    ;; as `treemacs-refresh' does, e.g. to update the ↑N/↓N commit diff
+    (dolist (project (treemacs-workspace->projects (treemacs-current-workspace)))
+      (unless (treemacs-project->is-disabled? project)
+        (run-hook-with-args 'treemacs-post-project-refresh-functions project))))
   (advice-add 'treemacs-refresh :override #'my/treemacs-refresh-all))
 
 ;; Treemacs rainbow colors:
