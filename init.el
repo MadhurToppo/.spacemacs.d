@@ -698,38 +698,235 @@ before packages are loaded."
                    (treemacs-theme->gui-icons treemacs--current-theme)))))
     (advice-add 'treemacs-load-theme :after #'my/treemacs-doom-tui-icons)
     (my/treemacs-doom-tui-icons)
-    ;; Named folder glyphs (music, download, ...) from `nerd-icons-dir-icon-alist'.
-    ;; Treemacs looks up "<name>-open"/"<name>-closed" icons, so
-    ;; register them lazily for each directory about to be rendered.
-    (defun my/treemacs-register-dir-icons (files)
+    ;; Rainbow colors: each file/folder gets a color from a hash of its full
+    ;; path, using the colors layer's rainbow-identifiers palette.
+    (defun my/treemacs-rainbow-color (path)
+      (when (require 'rainbow-identifiers nil t)
+        (let ((face (funcall rainbow-identifiers-choose-face-function
+                             (rainbow-identifiers--hash-function
+                              (directory-file-name path)))))
+          (if (symbolp face)
+              (face-attribute face :foreground nil t)
+            (plist-get (car face) :foreground)))))
+    (defun my/treemacs-tint-icon (icon color)
+      "Copy ICON, recoloring its last nerd-icons glyph to COLOR."
+      (let ((icon (copy-sequence icon))
+            (pos (length icon))
+            (display (get-text-property 0 'display icon))
+            plist)
+        (if (stringp display)
+            ;; some icons are " " displayed as the real icon string
+            (put-text-property 0 (length icon) 'display
+                               (my/treemacs-tint-icon display color) icon)
+          (while (and (> pos 0) (not plist))
+            (setq pos (1- pos))
+            (let ((face (get-text-property pos 'face icon)))
+              (setq plist (if (keywordp (car-safe face))
+                              face
+                            (seq-find (lambda (f) (keywordp (car-safe f)))
+                                      (ensure-list face))))
+              (unless (plist-get plist :family)
+                (setq plist nil))))
+          (when plist
+            (put-text-property pos (1+ pos) 'face
+                               (plist-put (copy-sequence plist) :foreground color)
+                               icon)))
+        (put-text-property 0 1 'my-rainbow t icon)
+        (put-text-property 0 1 'my-rainbow-color color icon)
+        icon))
+    (defun my/treemacs-dir-icon (name state gui)
+      "Folder icon for NAME in STATE; named folders get their nerd-icons glyph."
+      (let ((spec (nerd-icons-match-to-alist name nerd-icons-dir-icon-alist))
+            (face 'doom-themes-treemacs-file-face))
+        (if spec
+            (concat (nerd-icons-octicon (if (equal state "open")
+                                            "nf-oct-chevron_down"
+                                          "nf-oct-chevron_right")
+                                        :face face :height 0.75 :v-adjust 0.1)
+                    "\t" (funcall (car spec) (cadr spec) :face face :v-adjust 0) "\t")
+          (ht-get gui (if (equal state "open") 'dir-open 'dir-closed)))))
+    ;; Treemacs looks icons up by name before extension ("<file name>",
+    ;; "<dir>-open"/"<dir>-closed"), so register a tinted icon per name
+    ;; before it's first rendered (named folders also get their glyph here).
+    ;; Same-named items at other paths are recolored per line by
+    ;; `my/treemacs-sync-icon-color'.
+    (defun my/treemacs-register-icons (files)
       (when (string-prefix-p "doom-" (treemacs-theme->name treemacs--current-theme))
         (let ((gui (treemacs-theme->gui-icons treemacs--current-theme))
-              (tui (treemacs-theme->tui-icons treemacs--current-theme))
-              (face 'doom-themes-treemacs-file-face)
-              (sep "\t")
-              (size 1.0))
+              (tui (treemacs-theme->tui-icons treemacs--current-theme)))
           (dolist (file files)
             (let* ((name (file-name-nondirectory (directory-file-name file)))
-                   (key (downcase (string-remove-prefix "." name))))
-              (when (and (not (string-empty-p key))
-                         (not (ht-contains? gui (concat key "-closed")))
-                         (file-directory-p file))
-                (when-let* ((spec (nerd-icons-match-to-alist
-                                   name nerd-icons-dir-icon-alist)))
-                  (let ((glyph (funcall (car spec) (cadr spec) :face face
-                                        :height size :v-adjust 0)))
-                    (dolist (state '(("open" . "nf-oct-chevron_down")
-                                     ("closed" . "nf-oct-chevron_right")))
-                      (let ((icon (concat
-                                   (nerd-icons-octicon (cdr state) :face face
-                                                       :height (* 0.75 size) :v-adjust 0.1)
-                                   sep glyph sep))
-                            (k (format "%s-%s" key (car state))))
-                        (ht-set! gui k icon)
-                        (ht-set! tui k icon))))))))))
+                   (dir (file-directory-p file))
+                   (key (downcase (if dir (string-remove-prefix "." name) name))))
+              (cond
+               ((string-empty-p key))
+               (dir
+                (unless (get-text-property
+                         0 'my-rainbow (or (ht-get gui (concat key "-closed")) " "))
+                  (when-let* ((color (my/treemacs-rainbow-color file)))
+                    (dolist (state '("open" "closed"))
+                      (let ((icon (my/treemacs-tint-icon
+                                   (my/treemacs-dir-icon name state gui) color)))
+                        (ht-set! gui (format "%s-%s" key state) icon)
+                        (ht-set! tui (format "%s-%s" key state) icon))))))
+               ;; skip names already in the table: ours, or an extension key
+               ;; (a file named "org" must not recolor every .org file)
+               ((ht-contains? gui key))
+               (t
+                (when-let* ((color (my/treemacs-rainbow-color file)))
+                  (let ((icon (my/treemacs-tint-icon
+                               (ht-get gui (treemacs--file-extension key)
+                                       (ht-get gui 'fallback))
+                               color)))
+                    (ht-set! gui key icon)
+                    (ht-set! tui key icon)))))))))
       files)
     (advice-add 'treemacs--filter-files-to-be-shown
-                :filter-return #'my/treemacs-register-dir-icons))
+                :filter-return #'my/treemacs-register-icons)
+    (defun my/treemacs-rainbow-names (files)
+      (dolist (file files)
+        (when-let* ((color (my/treemacs-rainbow-color file)))
+          (treemacs-set-annotation-face
+           file
+           ;; :inherit first, or the inherited foreground overrides ours
+           `(:inherit ,(if (file-directory-p file)
+                           'treemacs-directory-face
+                         'treemacs-file-face)
+             :foreground ,color)
+           "my-rainbow")))
+      files)
+    (advice-add 'treemacs--filter-files-to-be-shown
+                :filter-return #'my/treemacs-rainbow-names)
+    ;; Files created/replaced while shown (e.g. by `git checkout') are inserted
+    ;; one by one, bypassing the filter above.
+    (defun my/treemacs-rainbow-single-node (path &rest _)
+      (my/treemacs-register-icons (list path))
+      (my/treemacs-rainbow-names (list path)))
+    (advice-add 'treemacs-do-insert-single-node :before #'my/treemacs-rainbow-single-node)
+    ;; Git status beats rainbow for modified/untracked/ignored items, on both
+    ;; name and icon. Treemacs appends the git face after annotation faces, so
+    ;; whenever the buffer changes, move such a git face to the front, then
+    ;; recolor each touched line's icon to match its name.
+    (defconst my/treemacs-git-override-faces
+      '(treemacs-git-modified-face
+        treemacs-git-untracked-face
+        treemacs-git-ignored-face))
+    ;; Modified in the theme's pink (org level-1 bullets), not violet
+    (custom-theme-set-faces
+     'user
+     '(treemacs-git-modified-face
+       ((t :foreground unspecified :inherit font-lock-keyword-face))))
+    (defun my/treemacs-face-list (face)
+      "FACE as a proper list; treemacs may build a dotted
+(ANNOTATION-FACE . GIT-FACE) list, whose tail Emacs ignores."
+      (if (or (symbolp face) (keywordp (car-safe face)))
+          (and face (list face))
+        (let (faces)
+          (while (consp face)
+            (push (pop face) faces))
+          (when face (push face faces))
+          (nreverse faces))))
+    (defun my/treemacs-glyph-plist (face)
+      "The nerd-icons face plist within FACE, if any."
+      (seq-find (lambda (f) (plist-get f :family))
+                (seq-filter (lambda (f) (keywordp (car-safe f)))
+                            (my/treemacs-face-list face))))
+    (defun my/treemacs-sync-icon-color (bol eol)
+      "Color the icon on the line BOL..EOL like its name: git or rainbow."
+      (when-let* ((btn (text-property-not-all bol eol 'button nil))
+                  (path (get-text-property btn :path))
+                  ((stringp path))
+                  ((> (or (get-text-property btn :depth) 0) 0))
+                  (color (let ((git (car (memq (car (my/treemacs-face-list
+                                                      (get-text-property btn 'face)))
+                                               my/treemacs-git-override-faces))))
+                           (if git
+                               (face-attribute git :foreground nil t)
+                             (my/treemacs-rainbow-color path))))
+                  (pos btn))
+        (while (and (> pos bol)
+                    (not (my/treemacs-glyph-plist (get-text-property (1- pos) 'face)))
+                    (not (stringp (get-text-property (1- pos) 'display))))
+          (setq pos (1- pos)))
+        (when (> pos bol)
+          (let ((display (get-text-property (1- pos) 'display))
+                (plist (my/treemacs-glyph-plist (get-text-property (1- pos) 'face))))
+            (cond
+             ;; fallback icons are " " displayed as the real icon string
+             ((stringp display)
+              (unless (equal (get-text-property 0 'my-rainbow-color display) color)
+                (put-text-property (1- pos) pos 'display
+                                   (my/treemacs-tint-icon display color))))
+             ((not (equal (plist-get plist :foreground) color))
+              (put-text-property (1- pos) pos 'face
+                                 (plist-put (copy-sequence plist) :foreground color))))))))
+    (defun my/treemacs-git-face-first (beg end &rest _)
+      ;; errors would make Emacs drop this hook, so never signal
+      (ignore-errors
+        (let ((pos beg))
+          (while (< pos end)
+            (let ((next (next-single-property-change pos 'face nil end))
+                  (face (get-text-property pos 'face)))
+              (when (and (consp face) (not (keywordp (car face))))
+                (let ((faces (my/treemacs-face-list face)))
+                  (when-let* ((git (seq-find (lambda (f) (memq f my/treemacs-git-override-faces))
+                                             (cdr faces))))
+                    (put-text-property pos next 'face (cons git (remq git faces))))))
+              (setq pos next))))
+        ;; also on deletions (beg = end): toggling a folder inserts the new
+        ;; icon before deleting the old one
+        (save-excursion
+          (goto-char beg)
+          (let ((last (save-excursion (goto-char end) (line-end-position))))
+            (while (progn
+                     (my/treemacs-sync-icon-color (line-beginning-position)
+                                                  (line-end-position))
+                     (and (< (line-end-position) last) (zerop (forward-line 1)))))))))
+    (defun my/treemacs-git-face-first-setup ()
+      (add-hook 'after-change-functions #'my/treemacs-git-face-first nil t))
+    (add-hook 'treemacs-mode-hook #'my/treemacs-git-face-first-setup)
+    ;; Refresh every project, not just the one at point: git operations like
+    ;; commits change no files, so filewatch misses them in other projects.
+    (defun my/treemacs-refresh-all ()
+      "Refresh all projects in the current treemacs buffer."
+      (interactive)
+      (treemacs-without-recenter
+       (treemacs--do-refresh (current-buffer) 'all)))
+    (advice-add 'treemacs-refresh :override #'my/treemacs-refresh-all)
+    ;; Projects: color each root's name and icon by the project path. Root
+    ;; icons come from the buffer-local `treemacs-icon-root-open'/`-closed'
+    ;; (not defvar'd, hence `cl-progv'), read when a root is drawn or toggled.
+    (defun my/treemacs-with-root-icons (project fn &rest args)
+      (let ((color (and project
+                        (my/treemacs-rainbow-color (treemacs-project->path project))))
+            (open (bound-and-true-p treemacs-icon-root-open))
+            (closed (bound-and-true-p treemacs-icon-root-closed)))
+        (if (and color (stringp open) (stringp closed))
+            (cl-progv '(treemacs-icon-root-open treemacs-icon-root-closed)
+                (list (my/treemacs-tint-icon open color)
+                      (my/treemacs-tint-icon closed color))
+              (apply fn args))
+          (apply fn args))))
+    (defun my/treemacs-root-element-advice (fn project)
+      (my/treemacs-with-root-icons project fn project))
+    (defun my/treemacs-root-toggle-advice (fn btn &rest args)
+      (apply #'my/treemacs-with-root-icons
+             (treemacs-button-get btn :project) fn btn args))
+    (defun my/treemacs-root-face-advice (fn project)
+      (let ((face (funcall fn project)))
+        (if-let* (((eq face 'treemacs-root-face))
+                  (color (my/treemacs-rainbow-color (treemacs-project->path project)))
+                  (spec `(:inherit treemacs-root-face :foreground ,color)))
+            ;; also as an annotation: re-applying the git commit-diff suffix
+            ;; (↑N) otherwise resets the root to its plain :default-face
+            (progn (treemacs-set-annotation-face
+                    (treemacs-project->path project) spec "my-rainbow")
+                   spec)
+          face)))
+    (advice-add 'treemacs--add-root-element :around #'my/treemacs-root-element-advice)
+    (advice-add 'treemacs--expand-root-node :around #'my/treemacs-root-toggle-advice)
+    (advice-add 'treemacs--collapse-root-node :around #'my/treemacs-root-toggle-advice)
+    (advice-add 'treemacs--root-face :around #'my/treemacs-root-face-advice))
 
   ;; Add org-mode priorities
   (setq org-highest-priority ?A
